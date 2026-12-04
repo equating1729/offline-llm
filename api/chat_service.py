@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from contextlib import aclosing
 from typing import AsyncGenerator
 
 import httpx
@@ -20,68 +21,101 @@ async def stream_and_persist(
     max_tokens: int,
     top_p: float,
     conversation_id: str,
+    sampling_top_k: int = 40,
     replace_message_id: str | None = None,
 ) -> AsyncGenerator[str, None]:
 
     chunks = []
 
     try:
-        async for chunk in stream_chat(
+        async with aclosing(stream_chat(
             messages=messages,
             temperature=temperature,
             max_tokens=max_tokens,
             top_p=top_p,
-        ):
+            sampling_top_k=sampling_top_k,
+        )) as stream:
 
-            if chunk.get("error"):
-                raise RuntimeError(chunk["error"])
+            async for chunk in stream:
 
-            if chunk.get("done"):
+                if chunk.get("error"):
+                    raise RuntimeError(chunk["error"])
 
-                text = "".join(chunks)
+                if chunk.get("done"):
 
-                if not text.strip():
-                    raise RuntimeError("Model returned an empty response")
+                    text = "".join(chunks)
 
-                saved = save_assistant_message(
-                    conversation_id,
-                    text,
-                    replace_message_id=replace_message_id,
-                )
+                    if not text.strip():
+                        raise RuntimeError(
+                            "Model returned an empty response"
+                        )
 
-                if saved is None:
-                    raise RuntimeError("Could not save assistant response")
+                    saved = save_assistant_message(
+                        conversation_id,
+                        text,
+                        replace_message_id=replace_message_id,
+                    )
 
-                yield "data: [DONE]\n\n"
-                return
+                    if saved is None:
+                        raise RuntimeError(
+                            "Could not save assistant response"
+                        )
 
-            content = chunk.get("content")
+                    yield "data: [DONE]\n\n"
+                    return
 
-            if content is not None:
-                chunks.append(content)
+                content = chunk.get("content")
 
-                yield f"data: {json.dumps({'content': content})}\n\n"
+                if content is not None:
+                    chunks.append(content)
+
+                    yield f"data: {json.dumps({'content': content})}\n\n"
 
         raise RuntimeError("Stream ended unexpectedly")
 
-    except asyncio.CancelledError:
+    except (asyncio.CancelledError, GeneratorExit):
         logger.info(
             "Generation cancelled: %s",
-            conversation_id
+            conversation_id,
         )
+
+        if replace_message_id is None:
+            text = "".join(chunks).strip()
+
+            saved = save_assistant_message(
+                conversation_id,
+                text or "Generation stopped",
+            )
+
+            if saved is None:
+                logger.error(
+                    "Could not save cancelled response"
+                )
+
         raise
+
+    except httpx.HTTPStatusError as exc:
+        logger.exception("llama.cpp returned an HTTP error")
+        error = f"llama.cpp returned HTTP {exc.response.status_code}"
+        yield f"data: {json.dumps({'error': error})}\n\n"
+
+    except httpx.HTTPStatusError as exc:
+        logger.exception("llama.cpp returned an HTTP error")
+        error = f"llama.cpp returned HTTP {exc.response.status_code}"
+        yield f"data: {json.dumps({'error': error})}\n\n"
 
     except httpx.TimeoutException:
         logger.exception("Model request timed out")
-
         yield f"data: {json.dumps({'error': 'Model request timed out'})}\n\n"
 
     except httpx.HTTPError:
         logger.exception("Model connection failed")
-
         yield f"data: {json.dumps({'error': 'Unable to connect to model server'})}\n\n"
+
+    except RuntimeError as exc:
+        logger.exception("Model streaming failed")
+        yield f"data: {json.dumps({'error': str(exc)})}\n\n"
 
     except Exception:
         logger.exception("Generation or persistence failed")
-
         yield f"data: {json.dumps({'error': 'Unable to complete response'})}\n\n"

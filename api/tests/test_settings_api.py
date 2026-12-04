@@ -56,6 +56,7 @@ class ChatSettingsApiTests(unittest.TestCase):
                     "temperature": 1.1,
                     "max_tokens": 8192,
                     "top_p": 0.42,
+                    "sampling_top_k": 55,
                 },
             )
 
@@ -64,6 +65,7 @@ class ChatSettingsApiTests(unittest.TestCase):
         self.assertEqual(kwargs["temperature"], 1.1)
         self.assertEqual(kwargs["max_tokens"], 8192)
         self.assertEqual(kwargs["top_p"], 0.42)
+        self.assertEqual(kwargs["sampling_top_k"], 55)
 
     def test_chat_rejects_tokens_above_shared_limit(self) -> None:
         response = self.client.post(
@@ -102,6 +104,7 @@ class ChatSettingsApiTests(unittest.TestCase):
                     "temperature": 0.6,
                     "max_tokens": 4096,
                     "top_p": 0.33,
+                    "sampling_top_k": 23,
                 },
             )
 
@@ -109,6 +112,7 @@ class ChatSettingsApiTests(unittest.TestCase):
         self.assertEqual(captured["temperature"], 0.6)
         self.assertEqual(captured["max_tokens"], 4096)
         self.assertEqual(captured["top_p"], 0.33)
+        self.assertEqual(captured["sampling_top_k"], 23)
 
     # -------------------------------------------------------- clear history
 

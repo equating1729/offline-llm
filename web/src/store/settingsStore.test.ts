@@ -17,6 +17,7 @@ describe('settings store', () => {
     store.updateSettings({
       temperature: 1.4,
       topP: 0.55,
+      samplingTopK: 65,
       maxTokens: 4096,
       streaming: false,
       defaultModelId: 'model-1',
@@ -29,6 +30,7 @@ describe('settings store', () => {
     expect(saved).toMatchObject({
       temperature: 1.4,
       topP: 0.55,
+      samplingTopK: 65,
       maxTokens: 4096,
       streaming: false,
       defaultModelId: 'model-1',
@@ -42,6 +44,7 @@ describe('settings store', () => {
         temperature: 1.2,
         maxTokens: 3072,
         topP: 0.6,
+        samplingTopK: 30,
         streaming: false,
         defaultModelId: 'model-2',
       }),
@@ -54,6 +57,7 @@ describe('settings store', () => {
       temperature: 1.2,
       maxTokens: 3072,
       topP: 0.6,
+      samplingTopK: 30,
       streaming: false,
       defaultModelId: 'model-2',
       useDocuments: false,
@@ -80,6 +84,8 @@ describe('settings store', () => {
     expect(store.updateSettings({ temperature: -3 }).temperature).toBe(0)
     expect(store.updateSettings({ topP: 2 }).topP).toBe(1)
     expect(store.updateSettings({ topP: -2 }).topP).toBe(0)
+    expect(store.updateSettings({ samplingTopK: 500 }).samplingTopK).toBe(100)
+    expect(store.updateSettings({ samplingTopK: 0 }).samplingTopK).toBe(1)
     expect(store.updateSettings({ maxTokens: 99999 }).maxTokens).toBe(8192)
     expect(store.updateSettings({ maxTokens: 1 }).maxTokens).toBe(256)
   })

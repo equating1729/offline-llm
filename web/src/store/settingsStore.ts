@@ -15,6 +15,8 @@ export const MIN_TEMPERATURE = 0
 export const MAX_TEMPERATURE = 2
 export const MIN_TOP_P = 0
 export const MAX_TOP_P = 1
+export const MIN_SAMPLING_TOP_K = 1
+export const MAX_SAMPLING_TOP_K = 100
 export const MIN_MAX_TOKENS = 256
 export const MAX_MAX_TOKENS = 8192
 export const MAX_TOKENS_STEP = 256
@@ -23,6 +25,7 @@ export interface AppSettings {
   temperature: number
   maxTokens: number
   topP: number
+  samplingTopK: number
   streaming: boolean
   defaultModelId: string
   /** Retrieve context from the local document knowledge base for each turn. */
@@ -33,6 +36,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   temperature: 0.2,
   maxTokens: 2048,
   topP: 0.9,
+  samplingTopK: 40,
   streaming: true,
   defaultModelId: '',
   useDocuments: false,
@@ -73,6 +77,12 @@ export function sanitizeSettings(raw: unknown): AppSettings {
       DEFAULT_SETTINGS.maxTokens,
     ),
     topP: clampNumber(source.topP, MIN_TOP_P, MAX_TOP_P, DEFAULT_SETTINGS.topP),
+    samplingTopK: clampNumber(
+      source.samplingTopK,
+      MIN_SAMPLING_TOP_K,
+      MAX_SAMPLING_TOP_K,
+      DEFAULT_SETTINGS.samplingTopK,
+    ),
     streaming:
       typeof source.streaming === 'boolean'
         ? source.streaming
