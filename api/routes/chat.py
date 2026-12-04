@@ -4,11 +4,14 @@ from typing import Literal
 import httpx
 from fastapi import APIRouter, HTTPException, Path
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from concurrency_manager import acquire_generation, release_generation, is_generation_busy
+from pydantic import BaseModel, Field, field_validator
+from request_validation import validate_messages
 from sqlalchemy.exc import SQLAlchemyError
 
 import config
 from chat_service import stream_and_persist
+from context_service import build_chat_context
 from conversations import (
     DEFAULT_TITLE,
     AssistantMessageNotFound,
@@ -25,7 +28,7 @@ from conversations import (
     serialize_message,
 )
 from llama_client import chat, get_base_url
-from models import Conversation, Message, get_db
+from models import Conversation, Message, ConversationMemory, get_db
 from runtime import runtime_manager
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
@@ -42,7 +45,10 @@ class ChatRequest(BaseModel):
     # assistant answer, identified by its 0-based ordinal among assistant turns.
     persist_user_message: bool = True
     replace_assistant_index: int | None = Field(default=None, ge=0)
-
+    @field_validator("messages")
+    @classmethod
+    def check_messages(cls, messages):
+        return validate_messages(messages)
 
 class ConversationCreateRequest(BaseModel):
     title: str | None = Field(default=None, max_length=200)
@@ -84,6 +90,30 @@ def _ensure_model_ready(model_id: str | None) -> None:
             detail="The selected model is not loaded. Load it in the Models page first.",
         )
 
+async def _prepare_chat_context(
+    request: ChatRequest,
+    conversation_id: str,
+) -> list[dict]:
+
+    try:
+        return await build_chat_context(
+            messages=request.messages,
+            conversation_id=conversation_id,
+            max_tokens=request.max_tokens,
+            use_memory=request.replace_assistant_index is None,
+        )
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        ) from exc
+
+    except (httpx.HTTPError, RuntimeError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Context preparation failed: {exc}",
+        ) from exc
 
 def _open_turn(request: ChatRequest) -> tuple[str, str, str | None]:
     """Create/resolve the conversation and persist the user message.
@@ -116,61 +146,102 @@ def _open_turn(request: ChatRequest) -> tuple[str, str, str | None]:
 @router.post("")
 async def create_chat(request: ChatRequest):
     _ensure_model_ready(request.model_id)
-    conversation_id, title, replace_message_id = _open_turn(request)
-
+    await acquire_generation()
     try:
-        result = await chat(
-            messages=request.messages,
-            temperature=request.temperature,
-            max_tokens=request.max_tokens,
-            top_p=request.top_p,
+        conversation_id, title, replace_message_id = _open_turn(request)
+
+        prepared_messages = await _prepare_chat_context(
+            request, conversation_id
         )
-    except httpx.HTTPStatusError as exc:
-        raise HTTPException(
-            status_code=502,
-            detail=f"llama.cpp returned HTTP {exc.response.status_code}",
-        ) from exc
-    except (httpx.HTTPError, RuntimeError) as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=f"Unable to generate a response: {exc}",
-        ) from exc
 
-    usage = result.get("usage") or {}
-    save_assistant_message(
-        conversation_id,
-        result.get("content") or "",
-        tokens=usage.get("completion_tokens"),
-        replace_message_id=replace_message_id,
-    )
+        try:
+            result = await chat(
+                messages=prepared_messages,
+                temperature=request.temperature,
+                max_tokens=request.max_tokens,
+                top_p=request.top_p,
+            )
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"llama.cpp returned HTTP {exc.response.status_code}",
+            ) from exc
+        except (httpx.HTTPError, RuntimeError) as exc:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Unable to generate a response: {exc}",
+            ) from exc
 
-    result["conversation_id"] = conversation_id
-    result["conversation_title"] = title
-    return result
+        usage = result.get("usage") or {}
+        save_assistant_message(
+            conversation_id,
+            result.get("content") or "",
+            tokens=usage.get("completion_tokens"),
+            replace_message_id=replace_message_id,
+        )
+
+        result["conversation_id"] = conversation_id
+        result["conversation_title"] = title
+        return result
+    finally:
+        release_generation()
+
+
+class LockedStreamingResponse(StreamingResponse):
+    """Hold the generation lock until the ASGI response finishes."""
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            try:
+                # Close the underlying generator even when RAG wraps body_iterator.
+                await self.generation_stream.aclose()
+            finally:
+                release_generation()
 
 
 @router.post("/stream")
 async def create_chat_stream(request: ChatRequest):
-    """Streaming chat endpoint that returns SSE events."""
     _ensure_model_ready(request.model_id)
-    conversation_id, _, replace_message_id = _open_turn(request)
+    await acquire_generation()
 
-    return StreamingResponse(
-        stream_and_persist(
-            messages=request.messages,
-            temperature=request.temperature,
-            max_tokens=request.max_tokens,
-            top_p=request.top_p,
-            conversation_id=conversation_id,
-            replace_message_id=replace_message_id,
-        ),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "X-Accel-Buffering": "no",
-            "X-Conversation-Id": conversation_id,
-        },
-    )
+    try:
+        conversation_id, _, replace_message_id = _open_turn(request)
+        prepared_messages = await _prepare_chat_context(request, conversation_id)
+
+        async def generate():
+            stream = stream_and_persist(
+                messages=prepared_messages,
+                temperature=request.temperature,
+                max_tokens=request.max_tokens,
+                top_p=request.top_p,
+                conversation_id=conversation_id,
+                replace_message_id=replace_message_id,
+            )
+            try:
+                async for chunk in stream:
+                    yield chunk
+            except (httpx.HTTPError, RuntimeError):
+                yield "data: " + json.dumps({"error": "Response generation failed."}) + "\n\n"
+            finally:
+                await stream.aclose()
+
+        generator = generate()
+        response = LockedStreamingResponse(
+            generator,
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+                "X-Conversation-Id": conversation_id,
+            },
+        )
+        response.generation_stream = generator
+        return response
+    except BaseException:
+        release_generation()
+        raise
 
 
 @router.get("/health")
@@ -338,9 +409,12 @@ async def update_conversation(
 @router.delete("/conversations")
 async def delete_all_conversations():
     """Delete every conversation and message (Settings → Clear chat history)."""
+    if is_generation_busy():
+        raise HTTPException(status_code=409, detail="Cannot modify conversation messages during generation.")
     db = get_db()
     try:
         deleted = db.query(Conversation).count()
+        db.query(ConversationMemory).delete(synchronize_session=False)
         # Delete messages first because SQLite foreign keys are not enforced.
         db.query(Message).delete(synchronize_session=False)
         db.query(Conversation).delete(synchronize_session=False)
@@ -358,9 +432,15 @@ async def delete_all_conversations():
 @router.delete("/conversations/{conversation_id}")
 async def delete_conversation(conversation_id: str = Path(...)):
     """Delete a conversation and all of its messages."""
+    if is_generation_busy():
+        raise HTTPException(status_code=409, detail="Cannot modify conversation messages during generation.")
     db = get_db()
     try:
         conversation = get_conversation(db, conversation_id)
+        memory = db.get(ConversationMemory, conversation_id)
+        if memory is not None:
+            db.delete(memory)
+            db.flush()
         db.delete(conversation)
         db.commit()
         return {"success": True, "deleted_id": conversation_id}
@@ -381,6 +461,8 @@ async def add_conversation_message(
     request: MessageCreateRequest = ...,
 ):
     """Append a message to a conversation using a JSON body."""
+    if is_generation_busy():
+        raise HTTPException(status_code=409, detail="Cannot modify conversation messages during generation.")
     db = get_db()
     try:
         conversation = get_conversation(db, conversation_id)

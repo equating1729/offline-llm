@@ -94,7 +94,31 @@ class ModelRecord(Base):
     size = Column(Integer, nullable=False, default=0)
     context = Column(Integer, nullable=False, default=4096)
     created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
+class ConversationMemory(Base):
+    __tablename__ = "conversation_memory"
 
+    conversation_id = Column(
+        String,
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        primary_key=True
+    )
+
+    summary = Column(Text, nullable=False, default="")
+
+    source_hash = Column(String(64), nullable=False)
+
+    summarized_messages = Column(
+        Integer,
+        nullable=False,
+        default=0
+    )
+
+    updated_at = Column(
+        DateTime(timezone=True),
+        default=_utcnow,
+        onupdate=_utcnow,
+        nullable=False
+    )
 
 def ensure_indexes() -> None:
     """Create indexes that are missing from pre-existing tables.
