@@ -11,21 +11,73 @@ export interface ChatMessage {
   role: 'USER' | 'ASSISTANT'
   text: string
   time: string
+  /** Document excerpts that backed this answer (retrieval-augmented replies). */
+  sources?: DocumentSource[]
 }
 
-export type DocumentStatus = 'PROCESSING' | 'INDEXED' | 'ERROR' | 'READY'
+/** One retrieved excerpt cited by an answer, as returned by the backend. */
+export interface DocumentSource {
+  n: number
+  document_id: string
+  document_name: string
+  page: number | null
+  chunk_index: number
+  score: number
+  snippet: string
+}
 
-export interface Document {
+export type DocumentStatus = 'PROCESSING' | 'INDEXED' | 'ERROR'
+
+/** A document in the local knowledge base (GET /api/documents). */
+export interface DocumentRecord {
   id: string
   name: string
   type: string
-  size: string
+  size: number
   status: DocumentStatus
-  content: string
-  added: string
-  pages: string
+  error: string | null
+  pages: number | null
   chunks: number
-  embedding: string
+  embedding: string | null
+  /** Indexed with a different embedding model than the configured one. */
+  stale: boolean
+  /** Whether the document is used as chat context. */
+  enabled: boolean
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface DocumentChunkPreview {
+  index: number
+  page: number | null
+  text: string
+}
+
+export interface DocumentDetail extends DocumentRecord {
+  chunk_preview: DocumentChunkPreview[]
+}
+
+/** GET /api/rag/embedding */
+export interface EmbeddingStatus {
+  status: RuntimeStatusValue
+  configured: boolean
+  configured_model: string | null
+  /** True when an externally supervised embedding server is used. */
+  external: boolean
+  model: string | null
+  port: number | null
+  pid: number | null
+  base_url: string | null
+  error: string | null
+  settings: {
+    context: number
+    pooling: string
+    batch_size: number
+    gpu_layers: number | null
+    threads: number | null
+  }
+  /** Configuration problems, e.g. chunks larger than the embedding window. */
+  warnings: string[]
 }
 
 export interface ChatApiResponse {
@@ -38,6 +90,7 @@ export interface ChatApiResponse {
   }
   conversation_id?: string
   conversation_title?: string
+  sources?: DocumentSource[]
 }
 
 /** A message as stored by the backend. */

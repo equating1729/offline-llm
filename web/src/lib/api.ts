@@ -3,7 +3,11 @@ import type {
   ChatApiResponse,
   ConversationDetail,
   ConversationSummary,
+  DocumentDetail,
+  DocumentRecord,
+  DocumentSource,
   DownloadProgress,
+  EmbeddingStatus,
   PersistedMessage,
   RegisteredModel,
   RuntimeStatus,
@@ -127,6 +131,20 @@ export interface ChatOptions {
   persist_user_message?: boolean
   /** 0-based ordinal among assistant messages, used to regenerate one turn. */
   replace_assistant_index?: number
+  /** Retrieve context from the local knowledge base before answering. */
+  use_documents?: boolean
+  top_k?: number
+  /** Streaming only: called with the excerpts backing the answer. */
+  onSources?: (sources: DocumentSource[]) => void
+}
+
+/**
+ * Chat endpoint for a request. With document retrieval on, the RAG variants
+ * fetch context from the knowledge base first and then behave like plain chat.
+ */
+function chatPath(options: ChatOptions, stream: boolean): string {
+  const base = options.use_documents ? '/api/rag/chat' : '/api/chat'
+  return stream ? `${base}/stream` : base
 }
 
 /**
@@ -137,7 +155,7 @@ export async function sendChat(
   options: ChatOptions = {},
   signal?: AbortSignal,
 ): Promise<ChatApiResponse> {
-  return requestJson<ChatApiResponse>('/api/chat', {
+  return requestJson<ChatApiResponse>(chatPath(options, false), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -149,6 +167,7 @@ export async function sendChat(
       conversation_id: options.conversation_id,
       persist_user_message: options.persist_user_message,
       replace_assistant_index: options.replace_assistant_index,
+      top_k: options.use_documents ? options.top_k : undefined,
     }),
     signal,
   })
@@ -162,7 +181,7 @@ export async function* sendChatStream(
   options: ChatOptions = {},
   signal?: AbortSignal,
 ): AsyncGenerator<string> {
-  const response = await fetch(`${API_URL}/api/chat/stream`, {
+  const response = await fetch(`${API_URL}${chatPath(options, true)}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -174,6 +193,7 @@ export async function* sendChatStream(
       conversation_id: options.conversation_id,
       persist_user_message: options.persist_user_message,
       replace_assistant_index: options.replace_assistant_index,
+      top_k: options.use_documents ? options.top_k : undefined,
     }),
     signal,
   })
@@ -193,6 +213,13 @@ export async function* sendChatStream(
     if (parsed && typeof parsed === 'object') {
       if ('error' in parsed) {
         throw new Error(String((parsed as { error: unknown }).error))
+      }
+      if (
+        'sources' in parsed &&
+        Array.isArray((parsed as { sources: unknown }).sources)
+      ) {
+        options.onSources?.((parsed as { sources: DocumentSource[] }).sources)
+        continue
       }
       if (
         'content' in parsed &&
@@ -388,4 +415,78 @@ export async function addConversationMessage(
       body: JSON.stringify(payload),
     },
   )
+}
+
+/* --------------------------------------------------------------------------
+ * Documents (local knowledge base)
+ * ------------------------------------------------------------------------ */
+
+/** List every document with its indexing status. */
+export async function listDocuments(): Promise<DocumentRecord[]> {
+  return requestJson<DocumentRecord[]>('/api/documents')
+}
+
+/** Upload a file. Indexing continues in the background; poll listDocuments. */
+export async function uploadDocument(file: File): Promise<DocumentRecord> {
+  const form = new FormData()
+  form.append('file', file)
+  return requestJson<DocumentRecord>('/api/documents', {
+    method: 'POST',
+    body: form,
+  })
+}
+
+/** One document with a preview of its first chunks. */
+export async function getDocument(
+  id: string,
+  chunks = 10,
+): Promise<DocumentDetail> {
+  return requestJson<DocumentDetail>(
+    `/api/documents/${encodeURIComponent(id)}?chunks=${chunks}`,
+  )
+}
+
+/** Turn "use as chat context" on or off for a document. */
+export async function setDocumentEnabled(
+  id: string,
+  enabled: boolean,
+): Promise<DocumentRecord> {
+  return requestJson<DocumentRecord>(
+    `/api/documents/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled }),
+    },
+  )
+}
+
+/** Re-chunk and re-embed a document from its stored original. */
+export async function reindexDocument(id: string): Promise<DocumentRecord> {
+  return requestJson<DocumentRecord>(
+    `/api/documents/${encodeURIComponent(id)}/reindex`,
+    { method: 'POST' },
+  )
+}
+
+/** Delete a document, its chunks, its vectors, and the stored file. */
+export async function deleteDocument(
+  id: string,
+): Promise<{ success: boolean; deleted_id: string }> {
+  return requestJson(`/api/documents/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+}
+
+/** Delete every document and all vectors. */
+export async function clearAllDocuments(): Promise<{
+  success: boolean
+  deleted: number
+}> {
+  return requestJson('/api/documents', { method: 'DELETE' })
+}
+
+/** Embedding model configuration and runtime state. */
+export async function getEmbeddingStatus(): Promise<EmbeddingStatus> {
+  return requestJson<EmbeddingStatus>('/api/rag/embedding')
 }
