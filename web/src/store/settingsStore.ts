@@ -25,6 +25,8 @@ export interface AppSettings {
   topP: number
   streaming: boolean
   defaultModelId: string
+  /** Retrieve context from the local document knowledge base for each turn. */
+  useDocuments: boolean
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -33,6 +35,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   topP: 0.9,
   streaming: true,
   defaultModelId: '',
+  useDocuments: false,
 }
 
 function clampNumber(
@@ -78,6 +81,10 @@ export function sanitizeSettings(raw: unknown): AppSettings {
       typeof source.defaultModelId === 'string'
         ? source.defaultModelId
         : DEFAULT_SETTINGS.defaultModelId,
+    useDocuments:
+      typeof source.useDocuments === 'boolean'
+        ? source.useDocuments
+        : DEFAULT_SETTINGS.useDocuments,
   }
 }
 

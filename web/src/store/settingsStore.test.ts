@@ -56,7 +56,21 @@ describe('settings store', () => {
       topP: 0.6,
       streaming: false,
       defaultModelId: 'model-2',
+      useDocuments: false,
     })
+  })
+
+  it('persists the use-documents toggle and ignores non-boolean values', async () => {
+    const store = await import('./settingsStore')
+
+    expect(store.updateSettings({ useDocuments: true }).useDocuments).toBe(true)
+    expect(
+      JSON.parse(localStorage.getItem(store.SETTINGS_STORAGE_KEY) ?? '{}')
+        .useDocuments,
+    ).toBe(true)
+    expect(
+      store.sanitizeSettings({ useDocuments: 'yes' }).useDocuments,
+    ).toBe(false)
   })
 
   it('clamps values to the limits shared with the backend', async () => {

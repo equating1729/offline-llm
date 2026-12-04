@@ -21,7 +21,12 @@ import {
   sendChatStream,
   unloadModel,
 } from '@/lib/api'
-import type { ChatMessage, RegisteredModel, RuntimeStatus } from '@/types'
+import type {
+  ChatMessage,
+  DocumentSource,
+  RegisteredModel,
+  RuntimeStatus,
+} from '@/types'
 import { MessageContent } from '@/components/chat/MessageContent'
 import {
   getSettings,
@@ -310,6 +315,17 @@ export function ChatWorkspace() {
         persist_user_message: mode !== 'regenerate',
         replace_assistant_index:
           mode === 'regenerate' ? replaceAssistantIndex : undefined,
+        use_documents: settings.useDocuments,
+        onSources: (sources: DocumentSource[]) => {
+          setMessages((current) => {
+            const updated = [...current]
+            const target = updated[assistantSlot]
+            if (target?.role === 'ASSISTANT') {
+              updated[assistantSlot] = { ...target, sources }
+            }
+            return updated
+          })
+        },
       }
 
       if (settings.streaming) {
@@ -351,6 +367,7 @@ export function ChatWorkspace() {
             updated[assistantSlot] = {
               ...target,
               text: result.content,
+              sources: result.sources,
             }
           }
 
@@ -577,6 +594,25 @@ export function ChatWorkspace() {
 
                 <MessageContent content={message.text} className="prose-local whitespace-pre-wrap text-[15px] leading-7" />
 
+                {message.sources && message.sources.length > 0 && (
+                  <div className="mt-4 border-t rule pt-3">
+                    <div className="editorial-label mb-2">Sources</div>
+
+                    <ul className="space-y-1">
+                      {message.sources.map((source) => (
+                        <li
+                          key={source.n}
+                          title={source.snippet}
+                          className="mono text-[10px] text-[var(--muted)]"
+                        >
+                          [{source.n}] {source.document_name}
+                          {source.page ? ` · p.${source.page}` : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
                 {message.role === 'ASSISTANT' && message.text && (
                   <div className="mt-5 flex gap-2">
                     <button
@@ -637,13 +673,23 @@ export function ChatWorkspace() {
           <div className="flex items-center justify-between border-t rule px-3 py-2">
             <div className="flex items-center gap-3">
               <button
-                title="Attach document"
-                onClick={() => {
-                  setError('Document attachment is not implemented yet.')
-                }}
-                className="grid h-7 w-7 place-items-center text-[var(--muted)] hover:text-[var(--text)]"
+                type="button"
+                title="Answer from my documents"
+                aria-label="Use documents as context"
+                aria-pressed={settings.useDocuments}
+                onClick={() =>
+                  updateSettings({ useDocuments: !settings.useDocuments })
+                }
+                className={`flex h-7 items-center gap-1.5 px-1.5 hover:text-[var(--text)] ${
+                  settings.useDocuments
+                    ? 'text-[var(--text)]'
+                    : 'text-[var(--muted)]'
+                }`}
               >
                 <Paperclip size={15} />
+                <span className="mono text-[9px] tracking-wider">
+                  {settings.useDocuments ? 'DOCS ON' : 'DOCS OFF'}
+                </span>
               </button>
 
               <span className="hidden mono text-[9px] text-[var(--muted)] sm:inline">

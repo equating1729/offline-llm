@@ -124,6 +124,88 @@ beforeEach(() => {
   vi.mocked(sendChat).mockResolvedValue({ content: 'Non-stream reply' })
 })
 
+describe('ChatWorkspace document retrieval', () => {
+  it('keeps retrieval off by default', async () => {
+    await renderWorkspace()
+
+    send('Hello')
+    await waitFor(() => expect(sendChatStream).toHaveBeenCalledTimes(1))
+
+    expect(vi.mocked(sendChatStream).mock.calls[0][1]).toMatchObject({
+      use_documents: false,
+    })
+  })
+
+  it('toggles document retrieval from the composer', async () => {
+    await renderWorkspace()
+
+    const toggle = screen.getByRole('button', {
+      name: 'Use documents as context',
+    })
+    expect(toggle).toHaveAttribute('aria-pressed', 'false')
+
+    fireEvent.click(toggle)
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('DOCS ON')).toBeInTheDocument()
+
+    send('What does chlorophyll do?')
+    await waitFor(() => expect(sendChatStream).toHaveBeenCalledTimes(1))
+
+    expect(vi.mocked(sendChatStream).mock.calls[0][1]).toMatchObject({
+      use_documents: true,
+    })
+  })
+
+  it('shows the sources that backed a streamed answer', async () => {
+    updateSettings({ useDocuments: true })
+    vi.mocked(sendChatStream).mockImplementation((_messages, options) =>
+      (async function* () {
+        options?.onSources?.([
+          {
+            n: 1,
+            document_id: 'doc-1',
+            document_name: 'plants.pdf',
+            page: 3,
+            chunk_index: 4,
+            score: 0.82,
+            snippet: 'Chlorophyll absorbs sunlight.',
+          },
+        ])
+        yield 'Grounded reply [1]'
+      })(),
+    )
+
+    await renderWorkspace()
+    send('What does chlorophyll do?')
+
+    expect(await screen.findByText(/Grounded reply/)).toBeInTheDocument()
+    expect(await screen.findByText('[1] plants.pdf · p.3')).toBeInTheDocument()
+  })
+
+  it('shows the sources returned by the non-streaming endpoint', async () => {
+    updateSettings({ useDocuments: true, streaming: false })
+    vi.mocked(sendChat).mockResolvedValue({
+      content: 'Grounded non-stream reply',
+      sources: [
+        {
+          n: 1,
+          document_id: 'doc-2',
+          document_name: 'notes.txt',
+          page: null,
+          chunk_index: 0,
+          score: 0.5,
+          snippet: 'snippet',
+        },
+      ],
+    })
+
+    await renderWorkspace()
+    send('Question')
+
+    expect(await screen.findByText('[1] notes.txt')).toBeInTheDocument()
+  })
+})
+
 describe('ChatWorkspace settings wiring', () => {
   it('uses the persisted sampling settings for the next chat', async () => {
     await renderWorkspace()
