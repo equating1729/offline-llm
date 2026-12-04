@@ -12,10 +12,12 @@ import {
   MAX_MAX_TOKENS,
   MAX_TEMPERATURE,
   MAX_TOP_P,
+  MAX_SAMPLING_TOP_K,
   MAX_TOKENS_STEP,
   MIN_MAX_TOKENS,
   MIN_TEMPERATURE,
   MIN_TOP_P,
+  MIN_SAMPLING_TOP_K,
   getSettings,
   updateSettings,
   useSettings,
@@ -253,6 +255,21 @@ export default function Settings() {
               value={settings.topP}
               onChange={(event) =>
                 updateSettings({ topP: +event.target.value })
+              }
+              className="accent-[var(--accent)]"
+            />
+          </Row>
+
+          <Row label={`Sampling Top K · ${settings.samplingTopK}`}>
+            <input
+              aria-label="Sampling Top K"
+              type="range"
+              min={MIN_SAMPLING_TOP_K}
+              max={MAX_SAMPLING_TOP_K}
+              step="1"
+              value={settings.samplingTopK}
+              onChange={(event) =>
+                updateSettings({ samplingTopK: +event.target.value })
               }
               className="accent-[var(--accent)]"
             />

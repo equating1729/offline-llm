@@ -36,6 +36,7 @@ class ChatRequest(BaseModel):
     temperature: float = Field(default=0.2, ge=0, le=2)
     max_tokens: int = Field(default=512, ge=1, le=config.MAX_CHAT_TOKENS)
     top_p: float = Field(default=0.9, ge=0, le=1)
+    sampling_top_k: int = Field(default=40, ge=1, le=100)
     model_id: str | None = Field(default=None, max_length=200)
     conversation_id: str | None = Field(default=None, max_length=200)
     # Regenerate keeps the existing user message and replaces the clicked
@@ -124,6 +125,7 @@ async def create_chat(request: ChatRequest):
             temperature=request.temperature,
             max_tokens=request.max_tokens,
             top_p=request.top_p,
+            sampling_top_k=request.sampling_top_k,
         )
     except httpx.HTTPStatusError as exc:
         raise HTTPException(
@@ -161,6 +163,7 @@ async def create_chat_stream(request: ChatRequest):
             temperature=request.temperature,
             max_tokens=request.max_tokens,
             top_p=request.top_p,
+            sampling_top_k=request.sampling_top_k,
             conversation_id=conversation_id,
             replace_message_id=replace_message_id,
         ),

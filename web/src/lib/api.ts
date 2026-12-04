@@ -126,6 +126,7 @@ export interface ChatOptions {
   temperature?: number
   max_tokens?: number
   top_p?: number
+  sampling_top_k?: number
   model_id?: string
   conversation_id?: string
   persist_user_message?: boolean
@@ -163,6 +164,7 @@ export async function sendChat(
       temperature: options.temperature ?? 0.2,
       max_tokens: options.max_tokens ?? 512,
       top_p: options.top_p ?? 0.9,
+      sampling_top_k: options.sampling_top_k ?? 40,
       model_id: options.model_id,
       conversation_id: options.conversation_id,
       persist_user_message: options.persist_user_message,
@@ -189,6 +191,7 @@ export async function* sendChatStream(
       temperature: options.temperature ?? 0.2,
       max_tokens: options.max_tokens ?? 512,
       top_p: options.top_p ?? 0.9,
+      sampling_top_k: options.sampling_top_k ?? 40,
       model_id: options.model_id,
       conversation_id: options.conversation_id,
       persist_user_message: options.persist_user_message,
