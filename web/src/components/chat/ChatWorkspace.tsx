@@ -310,6 +310,7 @@ export function ChatWorkspace() {
         temperature: settings.temperature,
         max_tokens: settings.maxTokens,
         top_p: settings.topP,
+        sampling_top_k: settings.samplingTopK,
         model_id: settings.defaultModelId,
         conversation_id: activeConversationId,
         persist_user_message: mode !== 'regenerate',

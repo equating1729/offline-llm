@@ -78,6 +78,9 @@ describe('Settings page', () => {
     fireEvent.change(screen.getByLabelText('Top P'), {
       target: { value: '0.55' },
     })
+    fireEvent.change(screen.getByLabelText('Sampling Top K'), {
+      target: { value: '65' },
+    })
     fireEvent.change(screen.getByLabelText('Maximum tokens'), {
       target: { value: '4096' },
     })
@@ -85,6 +88,7 @@ describe('Settings page', () => {
     expect(savedSettings()).toMatchObject({
       temperature: 1.4,
       topP: 0.55,
+      samplingTopK: 65,
       maxTokens: 4096,
     })
   })

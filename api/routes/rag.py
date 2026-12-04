@@ -27,6 +27,7 @@ import documents as service
 import embeddings
 import rag
 import rag_config
+from prompt_templates import build_prompt_messages
 from embedding_server import EmbeddingServerError, embedding_server
 from models import get_db
 from rag_models import RagDocument
@@ -256,7 +257,12 @@ async def _augment(request: RagChatRequest) -> tuple[ChatRequest, list[dict]]:
             status_code=503, detail=f"Document search is unavailable: {exc}"
         ) from exc
 
-    messages = rag.inject_context(request.messages, sources)
+    if sources:
+        messages = rag.inject_context(request.messages, sources)
+        messages = build_prompt_messages(messages)
+    else:
+        messages = request.messages
+
     return request.model_copy(update={"messages": messages}), rag.sources_payload(sources)
 
 

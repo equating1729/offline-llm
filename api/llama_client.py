@@ -1,17 +1,16 @@
-"""Async client for llama.cpp's OpenAI-compatible API.
+"""Backward-compatible async client for model inference.
 
-The base URL is resolved dynamically: when the backend manages a
-``llama-server`` process, that instance is used; otherwise the externally
-supervised ``LLAMA_BASE_URL`` is used. This keeps the external-process
-workflow working while enabling managed model loading.
+The default adapter uses llama.cpp's OpenAI-compatible API.
+Runtime URL selection and existing public functions remain available.
 """
 
 from __future__ import annotations
 
-import json
 import os
 
 import httpx
+
+from model_adapters import LlamaCppAdapter, ModelAdapter
 
 EXTERNAL_LLAMA_BASE_URL = os.getenv(
     "LLAMA_BASE_URL", "http://127.0.0.1:8080"
@@ -31,7 +30,7 @@ _runtime_base_url: str | None = None
 
 
 def set_runtime_base_url(url: str | None) -> None:
-    """Point chat traffic at a managed llama-server (or back to the fallback)."""
+    """Point chat traffic at a managed llama-server or external fallback."""
     global _runtime_base_url
     _runtime_base_url = url.rstrip("/") if url else None
 
@@ -43,6 +42,14 @@ def get_base_url() -> str:
 
 def is_managed() -> bool:
     return _runtime_base_url is not None
+
+
+# The adapter resolves the URL dynamically, so managed runtime changes
+# continue to work without recreating the adapter.
+_default_adapter: ModelAdapter = LlamaCppAdapter(
+    base_url_provider=get_base_url,
+    timeout=TIMEOUT,
+)
 
 
 async def check_health():
@@ -60,96 +67,28 @@ async def list_models():
 
 
 def _message_text(message: dict) -> str:
-    """Return visible text, falling back to reasoning output if necessary."""
-    content = message.get("content")
-    if content:
-        return content
-    reasoning = message.get("reasoning_content")
-    if reasoning:
-        return reasoning
-    return ""
+    """Return visible text, falling back to reasoning output."""
+    return LlamaCppAdapter._message_text(message)
 
 
-async def chat(messages, temperature=0.2, max_tokens=512, top_p=0.9):
-    """Non-streaming chat completion."""
-    payload = {
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-        "top_p": top_p,
-        "stream": False,
-    }
-
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        response = await client.post(
-            f"{get_base_url()}/v1/chat/completions",
-            json=payload,
-        )
-        response.raise_for_status()
-        result = response.json()
-
-    choices = result.get("choices", [])
-    if not choices:
-        raise RuntimeError("llama.cpp returned no chat choices")
-
-    return {
-        "content": _message_text(choices[0].get("message", {})),
-        "usage": result.get("usage"),
-        "model": result.get("model"),
-    }
+async def chat(messages, temperature=0.2, max_tokens=512, top_p=0.9, sampling_top_k=40):
+    """Backward-compatible non-streaming inference function."""
+    return await _default_adapter.chat(
+        messages=messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        top_p=top_p,
+        sampling_top_k=sampling_top_k,
+    )
 
 
-async def stream_chat(messages, temperature=0.2, max_tokens=512, top_p=0.9):
-    """Async generator that streams chat completions from llama.cpp.
-
-    Yields dicts with either ``{"content": "delta_text"}``,
-    ``{"done": True}``, or ``{"error": "..."}``.
-    """
-    payload = {
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-        "top_p": top_p,
-        "stream": True,
-    }
-
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        async with client.stream(
-            "POST",
-            f"{get_base_url()}/v1/chat/completions",
-            json=payload,
-        ) as response:
-            response.raise_for_status()
-
-            async for raw_line in response.aiter_lines():
-                line = raw_line.strip()
-                if not line:
-                    continue
-
-                if line.startswith("data:"):
-                    data_str = line[5:].strip()
-                else:
-                    data_str = line
-
-                if data_str == "[DONE]":
-                    yield {"done": True}
-                    break
-
-                try:
-                    data = json.loads(data_str)
-                except json.JSONDecodeError as exc:
-                    yield {"error": f"malformed_chunk: {exc}"}
-                    continue
-
-                try:
-                    delta = data["choices"][0].get("delta", {})
-                except (KeyError, IndexError, TypeError) as exc:
-                    yield {"error": f"malformed_chunk: {exc}"}
-                    continue
-
-                content = delta.get("content")
-                if content is None:
-                    content = delta.get("reasoning_content")
-
-                if content is not None:
-                    yield {"content": content}
+async def stream_chat(messages, temperature=0.2, max_tokens=512, top_p=0.9, sampling_top_k=40):
+    """Backward-compatible streaming inference function."""
+    async for chunk in _default_adapter.stream_chat(
+        messages=messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        top_p=top_p,
+        sampling_top_k=sampling_top_k,
+    ):
+        yield chunk
